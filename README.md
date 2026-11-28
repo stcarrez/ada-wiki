@@ -30,6 +30,7 @@ You can play with the Wiki engine by using [Wi2wic](https://gitlab.com/stcarrez/
   - Fix #20: HTML entity decoding don't follow HTML5 character-reference rules
   - Fix #21: Issues when parsing HTML5 comments
   - Feature #25: Support weak GFM/CommonMark-tables
+  - Fix #26: Fix UTF-8 decoding of invalid sequences and NUL to map to U+FFFD
 
 ## Version 1.5.0   - Oct 2025
   - Feature #12: Improvement of HTML renderer
