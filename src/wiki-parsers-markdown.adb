@@ -419,38 +419,97 @@ package body Wiki.Parsers.Markdown is
       end if;
    end Add_Horizontal_Rule;
 
+   --  Returns true if the line contains an unescaped '|' character.
+   function Has_Pipe (Text : in Wiki.Buffers.Cursor) return Boolean is
+      Pos : Wiki.Buffers.Cursor := Text;
+   begin
+      while Buffers.Is_Valid (Pos) loop
+         declare
+            C : constant Wiki.Strings.WChar := Buffers.Char_At (Pos);
+         begin
+            exit when Helpers.Is_Newline (C);
+            if C = '|' then
+               return True;
+            elsif C = '\' then
+               Buffers.Next (Pos);
+            end if;
+         end;
+         Buffers.Next (Pos);
+      end loop;
+      return False;
+   end Has_Pipe;
+
+   --  Count the number of cells in a table row, ignoring a leading or
+   --  trailing pipe which does not delimit a cell.
+   function Count_Row_Cells (Text : in Wiki.Buffers.Cursor) return Natural is
+      Pos   : Wiki.Buffers.Cursor := Text;
+      C     : Wiki.Strings.WChar;
+      Pipes : Natural := 0;
+      First : Wiki.Strings.WChar := ' ';
+      Last  : Wiki.Strings.WChar := ' ';
+   begin
+      while Buffers.Is_Valid (Pos) loop
+         C := Buffers.Char_At (Pos);
+         exit when Helpers.Is_Newline (C);
+         if C = '\' then
+            Buffers.Next (Pos);
+            exit when not Buffers.Is_Valid (Pos);
+            C := Buffers.Char_At (Pos);
+         elsif C = '|' then
+            Pipes := Pipes + 1;
+         end if;
+         if not Helpers.Is_Space (C) then
+            if First = ' ' then
+               First := C;
+            end if;
+            Last := C;
+         end if;
+         Buffers.Next (Pos);
+      end loop;
+      return Pipes + 1
+        - (if First = '|' then 1 else 0)
+        - (if Last = '|' and then (First /= '|' or else Pipes > 1) then 1 else 0);
+   end Count_Row_Cells;
+
+   --  Parse the table column specification (delimiter row).
+   --  The leading and trailing pipes are optional:
+   --    | ------------- | ------------- |
+   --    | :----------- | :--------------: | -------------------------: |
+   --    ------------- | -------------
+   --  A delimiter row must contain at least one '|' to be recognized as a table
+   --  (otherwise it would conflict with a setext header or a thematic break).
    procedure Parse_Columns (Text    : in Wiki.Buffers.Cursor;
                             Columns : in out Nodes.Column_Array_Style;
                             Count   : out Natural) is
-      Pos   : Wiki.Buffers.Cursor := Text;
-      C     : Wiki.Strings.WChar;
+      Pos         : Wiki.Buffers.Cursor := Text;
       Space_Count : Natural;
       Line_Count  : Natural;
-      Bar_Count   : Natural := 0;
       Column      : Natural := 0;
       Style       : Nodes.Align_Style;
       Width       : Natural;
+      Saw_Pipe    : Boolean := False;
    begin
       Count := 0;
-      --  | ------------- | ------------- |
-      --  | :----------- | :--------------: | -------------------------: |
-      while Buffers.Is_Valid (Pos) loop
-         C := Buffers.Char_At (Pos);
-         exit when C /= '|';
-         Style := Nodes.ALIGN_DEFAULT;
-         Bar_Count := Bar_Count + 1;
+      Buffers.Skip_Spaces (Pos, Space_Count, Line_Count);
+      if Line_Count > 0 or else not Buffers.Is_Valid (Pos) then
+         return;
+      end if;
+      --  Optional leading pipe.
+      if Buffers.Char_At (Pos) = '|' then
+         Saw_Pipe := True;
          Buffers.Next (Pos);
+      end if;
+      loop
+         --  Parse one cell: spaces, optional ':', at least one '-', optional ':'.
          Buffers.Skip_Spaces (Pos, Space_Count, Line_Count);
          exit when Line_Count > 0 or else not Buffers.Is_Valid (Pos);
-         C := Buffers.Char_At (Pos);
-         if C = ':' then
+         Style := Nodes.ALIGN_DEFAULT;
+         if Buffers.Char_At (Pos) = ':' then
             Buffers.Next (Pos);
             Style := Nodes.ALIGN_LEFT;
          end if;
          Width := 0;
-         while Buffers.Is_Valid (Pos) loop
-            C := Buffers.Char_At (Pos);
-            exit when C /= '-';
+         while Buffers.Is_Valid (Pos) and then Buffers.Char_At (Pos) = '-' loop
             Buffers.Next (Pos);
             Width := Width + 1;
          end loop;
@@ -458,22 +517,28 @@ package body Wiki.Parsers.Markdown is
             Count := 0;
             return;
          end if;
-         if C = ':' then
+         if Buffers.Is_Valid (Pos) and then Buffers.Char_At (Pos) = ':' then
             Buffers.Next (Pos);
             Style := (if Style = Nodes.ALIGN_LEFT then Nodes.ALIGN_CENTER else Nodes.ALIGN_RIGHT);
-         end if;
-         Buffers.Skip_Spaces (Pos, Space_Count, Line_Count);
-         if Line_Count > 0 or else not Buffers.Is_Valid (Pos) then
-            Count := 0;
-            return;
          end if;
          Column := Column + 1;
          if Column >= Columns'First and then Column <= Columns'Last then
             Columns (Column).Format := Style;
             Columns (Column).Width := Width;
          end if;
+         Buffers.Skip_Spaces (Pos, Space_Count, Line_Count);
+         exit when Line_Count > 0 or else not Buffers.Is_Valid (Pos);
+         --  The cell must be followed by a pipe separator.
+         if Buffers.Char_At (Pos) /= '|' then
+            Count := 0;
+            return;
+         end if;
+         Saw_Pipe := True;
+         Buffers.Next (Pos);
+         Buffers.Skip_Spaces (Pos, Space_Count, Line_Count);
+         exit when Line_Count > 0 or else not Buffers.Is_Valid (Pos);
       end loop;
-      Count := (if Bar_Count <= 1 then 0 else Column);
+      Count := (if Saw_Pipe and then Column > 0 then Column else 0);
    end Parse_Columns;
 
    --  Parse a markdown table/column.
@@ -486,7 +551,10 @@ package body Wiki.Parsers.Markdown is
       C           : Wiki.Strings.WChar;
       Skip_Spaces : Boolean := True;
    begin
-      Buffers.Next (Pos);
+      --  Skip the optional leading pipe.
+      if Buffers.Is_Valid (Pos) and then Buffers.Char_At (Pos) = '|' then
+         Buffers.Next (Pos);
+      end if;
       Parser.Context.Filters.Add_Row (Parser.Document, Kind);
       Wiki.Attributes.Clear (Parser.Attributes);
 
@@ -537,46 +605,59 @@ package body Wiki.Parsers.Markdown is
          return;
       end if;
 
-      --  Save the text buffer because we must not write it yet.
+      --  The header row is the last line of the paragraph saved in Text_Buffer.
+      --  Copy it in a separate buffer because we must not write it yet.
       declare
-         Pos        : Wiki.Buffers.Cursor := Text;
-         Bar_Count  : Natural := 0;
-         Char_Count : Natural := 0;
-         Header     : Wiki.Buffers.Builder (512);
-         Is_Newline : Boolean := True;
-         Truncate_Pos : Wiki.Buffers.Cursor;
+         use type Wiki.Buffers.Cursor;
+         Pos             : Wiki.Buffers.Cursor := (Parser.Text_Buffer.First'Unchecked_Access, 1);
+         Line_Start      : Wiki.Buffers.Cursor := Pos;
+         Prev_Line_Start : Wiki.Buffers.Cursor := Pos;
+         Header_LF       : Wiki.Buffers.Cursor := (null, 0);
+         Header_Start    : Wiki.Buffers.Cursor := Pos;
+         Header_End      : Wiki.Buffers.Cursor := (null, 0);
+         Header          : Wiki.Buffers.Builder (512);
+         Has_Char        : Boolean := False;
       begin
-         Buffers.Next (Pos);
-         Pos := (Parser.Text_Buffer.First'Unchecked_Access, 1);
          while Buffers.Is_Valid (Pos) loop
-            C := Buffers.Char_At (Pos);
-            exit when Is_Newline and then C = '|';
-            Buffers.Next (Pos);
-            if Helpers.Is_Newline (C) then
-               Is_Newline := True;
+            if Helpers.Is_Newline (Buffers.Char_At (Pos)) then
+               Prev_Line_Start := Line_Start;
+               Header_LF := Pos;
+               Buffers.Next (Pos);
+               Line_Start := Pos;
             else
-               Is_Newline := False;
+               Buffers.Next (Pos);
             end if;
          end loop;
-         Truncate_Pos := Pos;
+         if Buffers.Is_Valid (Line_Start) then
+            --  The buffer does not end with a newline: the last line runs to the end.
+            Header_Start := Line_Start;
+         else
+            --  The buffer ends with a newline: the last line is the one before it.
+            Header_Start := Prev_Line_Start;
+            Header_End   := Header_LF;
+         end if;
 
-         while Buffers.Is_Valid (Pos) loop
-            C := Buffers.Char_At (Pos);
+         Pos := Header_Start;
+         while Buffers.Is_Valid (Pos)
+           and then (Header_End.Block = null or else Pos /= Header_End)
+         loop
+            declare
+               Ch : constant Wiki.Strings.WChar := Buffers.Char_At (Pos);
+            begin
+               Buffers.Append (Header, Ch);
+               Has_Char := Has_Char
+                 or else (Ch /= '|' and then not Helpers.Is_Space_Or_Newline (Ch));
+            end;
             Buffers.Next (Pos);
-            Buffers.Append (Header, C);
-            if C = '|' then
-               Bar_Count := Bar_Count + 1;
-            elsif not Helpers.Is_Space_Or_Newline (C) then
-               Char_Count := Char_Count + 1;
-            end if;
          end loop;
 
-         --  Expect the same number of columns.
-         if Bar_Count /= Count + 1 then
+         --  Expect the same number of columns in the header and the delimiter row.
+         if Count_Row_Cells ((Header.First'Unchecked_Access, 1)) /= Count then
             return;
          end if;
 
-         Buffers.Truncate (Parser.Text_Buffer, Truncate_Pos.Block, Truncate_Pos.Pos);
+         --  Remove the header row from the paragraph text.
+         Buffers.Truncate (Parser.Text_Buffer, Header_Start.Block, Header_Start.Pos);
 
          --  Get the column layout and create the table.
          declare
@@ -588,11 +669,11 @@ package body Wiki.Parsers.Markdown is
          end;
 
          --  The header is not empty, emit the table row header.
-         if Char_Count > 0 then
+         if Has_Char then
             Pos := (Header.First'Unchecked_Access, 1);
             Parse_Table (Parser, Pos, Nodes.N_ROW_HEADER);
          end if;
-         Text := (null, Pos.Pos);
+         Text := (null, 1);
          C := Helpers.NUL;
       end;
    end Parse_Table_Header;
@@ -865,7 +946,12 @@ package body Wiki.Parsers.Markdown is
                   Matched := False;
 
                when N_TABLE =>
-                  Matched := C = '|';
+                  --  A table row continues on any non-blank line that contains a
+                  --  pipe, or that does not start another block-level construct.
+                  Matched := not Parser.Is_Blank
+                    and then (Has_Pipe (Text)
+                              or else C not in '#' | '>' | '`' | '~' | '<' | '='
+                                  | '-' | '*' | '+' | '0' .. '9');
 
                when others =>
                   Matched := False;
@@ -1055,6 +1141,26 @@ package body Wiki.Parsers.Markdown is
       loop
          Is_Indented := Parser.Indent >= 4;
          if not Is_Indented then
+            if Parser.Current_Node = N_TABLE and then not Parser.Is_Blank then
+               --  A table row: the leading pipe is optional.
+               Parse_Table (Parser, Text, Nodes.N_ROW);
+               if not Buffers.Is_Valid (Text) then
+                  C := Helpers.NUL;
+               end if;
+               return;
+            elsif Parser.Text_Buffer.Length > 0 and then Has_Pipe (Text) then
+               --  A table delimiter row: the leading pipe is optional.
+               declare
+                  Count : Natural;
+                  Empty : Nodes.Column_Array_Style (1 .. 0);
+               begin
+                  Parse_Columns (Text, Empty, Count);
+                  if Count > 0 then
+                     Parse_Table_Header (Parser, Text, C);
+                     return;
+                  end if;
+               end;
+            end if;
             case C is
                when '>' =>
                   Parser.Quote_Level := Parser.Quote_Level + 1;
@@ -1272,16 +1378,7 @@ package body Wiki.Parsers.Markdown is
                   return;
 
                when '|' =>
-                  if Parser.Current_Node = N_TABLE then
-                     Parse_Table (Parser, Text, Nodes.N_ROW);
-                     if not Buffers.Is_Valid (Text) then
-                        C := Helpers.NUL;
-                     end if;
-                     return;
-                  end if;
-                  if Parser.Text_Buffer.Length > 0 then
-                     Parse_Table_Header (Parser, Text, C);
-                  end if;
+                  --  Not a table row: the '|' is kept as text.
                   return;
 
                when '<' =>
@@ -2746,9 +2843,9 @@ package body Wiki.Parsers.Markdown is
                      Prev := '>';
                   else
                      Buffers.Next (Pos);
+                     Prev := C;
                   end if;
                end if;
-               Prev := C;
 
             when others =>
                Buffers.Next (Pos);
