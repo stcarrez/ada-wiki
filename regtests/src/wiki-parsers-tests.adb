@@ -302,8 +302,8 @@ package body Wiki.Parsers.Tests is
             Wiki.Strings.WChar'Val (16#AE#),
             Wiki.Strings.WChar'Val (16#1ff#),
             Wiki.Strings.WChar'Val (16#1fff#),
-            Wiki.Strings.WChar'Val (16#1ffff#),
-            Wiki.Strings.WChar'Val (16#0fffff#));
+            Wiki.Strings.WChar'Val (16#fffd#),
+            Wiki.Strings.WChar'Val (16#10ffff#));
 
       procedure Check (Text : in Wiki.Strings.WString) is
          procedure Get (Value : in Wiki.Strings.WString);
@@ -332,6 +332,33 @@ package body Wiki.Parsers.Tests is
          Stream.Iterate (Get'Access);
       end Check;
 
+      --  Parse a raw String content and check the resulting characters.
+      procedure Check_Raw (Content : in String;
+                           Expect  : in Wiki.Strings.WString) is
+         procedure Get (Value : in Wiki.Strings.WString);
+
+         Doc      : Wiki.Documents.Document;
+         Engine   : Wiki.Parsers.Parser;
+         Renderer : aliased Wiki.Render.Text.Text_Renderer;
+         Stream   : aliased Wiki.Streams.Builders.Output_Builder_Stream;
+
+         procedure Get (Value : in Wiki.Strings.WString) is
+         begin
+            T.Assert (Expect & Wiki.Helpers.LF = Value,
+                      "Invalid parsing for raw input [" & Content & "]");
+         end Get;
+
+      begin
+         Engine.Set_Syntax (SYNTAX_MEDIA_WIKI);
+         Engine.Parse (Content, Doc);
+         Renderer.Set_Output_Stream (Stream'Unchecked_Access);
+         Renderer.Set_No_Newline (Enable => False);
+         Renderer.Render (Doc);
+         Stream.Iterate (Get'Access);
+      end Check_Raw;
+
+      FFFD : constant Wiki.Strings.WChar := Wiki.Strings.WChar'Val (16#FFFD#);
+
    begin
       for I in Test_Chars'Range loop
          Check (Test_Chars (I) & "");
@@ -341,6 +368,35 @@ package body Wiki.Parsers.Tests is
             Check (Test_Chars (I) & Test_Chars (J) & "");
          end loop;
       end loop;
+
+      --  Valid multi-byte sequences are decoded as is.
+      Check_Raw (Character'Val (16#C3#) & Character'Val (16#A9#),
+                 Wiki.Strings.WChar'Val (16#E9#) & "");
+      Check_Raw (Character'Val (16#F0#) & Character'Val (16#9F#)
+                 & Character'Val (16#98#) & Character'Val (16#80#),
+                 Wiki.Strings.WChar'Val (16#1F600#) & "");
+
+      --  NUL is mapped to U+FFFD.
+      Check_Raw ("a" & Character'Val (0) & "b",
+                 Wiki.Strings.To_WString ("a") & FFFD & Wiki.Strings.To_WString ("b"));
+
+      --  Invalid UTF-8 sequences are mapped to U+FFFD.
+      --  Stray continuation byte.
+      Check_Raw ("a" & Character'Val (16#80#) & "b",
+                 Wiki.Strings.To_WString ("a") & FFFD & Wiki.Strings.To_WString ("b"));
+      --  Overlong encoding (C0 80).
+      Check_Raw ("a" & Character'Val (16#C0#) & Character'Val (16#80#) & "b",
+                 Wiki.Strings.To_WString ("a") & FFFD & FFFD & Wiki.Strings.To_WString ("b"));
+      --  Truncated 3-byte sequence followed by ASCII.
+      Check_Raw (Character'Val (16#E2#) & Character'Val (16#82#) & "x",
+                 FFFD & Wiki.Strings.To_WString ("x"));
+      --  UTF-16 surrogate (ED A0 80).
+      Check_Raw (Character'Val (16#ED#) & Character'Val (16#A0#) & Character'Val (16#80#),
+                 FFFD & FFFD & FFFD & "");
+      --  Above U+10FFFF (F4 90 80 80).
+      Check_Raw (Character'Val (16#F4#) & Character'Val (16#90#)
+                 & Character'Val (16#80#) & Character'Val (16#80#),
+                 FFFD & FFFD & FFFD & FFFD & "");
    end Test_Wiki_UTF_8;
 
    procedure Test_Buffer (T : in out Test) is
