@@ -912,36 +912,66 @@ package body Wiki.Parsers is
                          Char    : out Wiki.Strings.WChar) is
          use Interfaces;
 
-         Val : Unsigned_32;
-      begin
-         Val := Character'Pos (Content (Pos));
-         Pos := Pos + 1;
-
-         --  UTF-8 conversion
+         --  UTF-8 decoding with validation.  Invalid sequences (stray or
+         --  truncated continuation bytes, overlong forms, surrogates, values
+         --  above U+10FFFF) and NUL are mapped to U+FFFD (replacement char).
+         --  On error, only the valid prefix of the sequence is consumed so that
+         --  the offending byte is reprocessed by the next call.
          --  7  U+0000   U+007F   1  0xxxxxxx
          --  11 U+0080   U+07FF   2  110xxxxx 10xxxxxx
          --  16 U+0800   U+FFFF   3  1110xxxx 10xxxxxx 10xxxxxx
-         --  21 U+10000  U+1FFFFF 4  11110xxx 10xxxxxx 10xxxxxx 10xxxxxx
-         if Val >= 16#80# and then Pos <= Content'Last then
-            Val := Shift_Left (Val, 6);
-            Val := Val or (Character'Pos (Content (Pos)) and 16#3F#);
-            Pos := Pos + 1;
-            if Val <= 16#37FF# or else Pos > Content'Last then
-               Val := Val and 16#07ff#;
+         --  21 U+10000  U+10FFFF 4  11110xxx 10xxxxxx 10xxxxxx 10xxxxxx
+         Lead : constant Unsigned_32 := Character'Pos (Content (Pos));
+         Val  : Unsigned_32;
+         Lo2  : Natural;   --  valid range for the second byte
+         Hi2  : Natural;
+         Need : Natural;   --  number of continuation bytes
+      begin
+         Pos := Pos + 1;
+         if Lead < 16#80# then
+            if Lead = 0 then
+               Char := Wiki.Strings.WChar'Val (16#FFFD#);
             else
-               Val := Shift_Left (Val, 6);
-               Val := Val or (Character'Pos (Content (Pos)) and 16#3F#);
-               Pos := Pos + 1;
-               if Val <= 16#EFFFF# or else Pos > Content'Last then
-                  Val := Val and 16#FFFF#;
-               else
-                  Val := Shift_Left (Val, 6);
-                  Val := Val or (Character'Pos (Content (Pos)) and 16#3F#);
-                  Val := Val and 16#1FFFFF#;
-                  Pos := Pos + 1;
-               end if;
+               Char := Wiki.Strings.WChar'Val (Lead);
             end if;
+            return;
+         elsif Lead in 16#C2# .. 16#DF# then
+            Val := Lead and 16#1F#; Lo2 := 16#80#; Hi2 := 16#BF#; Need := 1;
+         elsif Lead = 16#E0# then
+            Val := Lead and 16#0F#; Lo2 := 16#A0#; Hi2 := 16#BF#; Need := 2;
+         elsif Lead in 16#E1# .. 16#EC# | 16#EE# .. 16#EF# then
+            Val := Lead and 16#0F#; Lo2 := 16#80#; Hi2 := 16#BF#; Need := 2;
+         elsif Lead = 16#ED# then
+            Val := Lead and 16#0F#; Lo2 := 16#80#; Hi2 := 16#9F#; Need := 2;
+         elsif Lead = 16#F0# then
+            Val := Lead and 16#07#; Lo2 := 16#90#; Hi2 := 16#BF#; Need := 3;
+         elsif Lead in 16#F1# .. 16#F3# then
+            Val := Lead and 16#07#; Lo2 := 16#80#; Hi2 := 16#BF#; Need := 3;
+         elsif Lead = 16#F4# then
+            Val := Lead and 16#07#; Lo2 := 16#80#; Hi2 := 16#8F#; Need := 3;
+         else
+            --  Stray continuation byte, overlong lead (C0/C1) or F5..FF.
+            Char := Wiki.Strings.WChar'Val (16#FFFD#);
+            return;
          end if;
+         if Pos > Content'Last
+           or else Character'Pos (Content (Pos)) not in Lo2 .. Hi2
+         then
+            Char := Wiki.Strings.WChar'Val (16#FFFD#);
+            return;
+         end if;
+         Val := Shift_Left (Val, 6) or (Character'Pos (Content (Pos)) and 16#3F#);
+         Pos := Pos + 1;
+         for I in 3 .. Need + 1 loop
+            if Pos > Content'Last
+              or else Character'Pos (Content (Pos)) not in 16#80# .. 16#BF#
+            then
+               Char := Wiki.Strings.WChar'Val (16#FFFD#);
+               return;
+            end if;
+            Val := Shift_Left (Val, 6) or (Character'Pos (Content (Pos)) and 16#3F#);
+            Pos := Pos + 1;
+         end loop;
          Char := Wiki.Strings.WChar'Val (Val);
       end Element;
       pragma Inline (Element);
@@ -978,6 +1008,10 @@ package body Wiki.Parsers is
                          Char    : out Wiki.Strings.WChar) is
       begin
          Char := Content (Pos);
+         if Char = Wiki.Strings.WChar'Val (0) then
+            --  Map NUL to U+FFFD.
+            Char := Wiki.Strings.WChar'Val (16#FFFD#);
+         end if;
          Pos := Pos + 1;
       end Element;
       pragma Inline (Element);
@@ -1013,6 +1047,10 @@ package body Wiki.Parsers is
                          Char    : out Wiki.Strings.WChar) is
       begin
          Char := Wiki.Strings.Element (Content, Pos);
+         if Char = Wiki.Strings.WChar'Val (0) then
+            --  Map NUL to U+FFFD.
+            Char := Wiki.Strings.WChar'Val (16#FFFD#);
+         end if;
          Pos := Pos + 1;
       end Element;
       pragma Inline_Always (Element);
