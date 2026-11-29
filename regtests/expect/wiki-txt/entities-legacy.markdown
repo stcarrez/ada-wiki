@@ -1,6 +1,6 @@
 Named with semicolon: & © <tag>
 
-Legacy without semicolon: & ©   end.
+Legacy without semicolon: &amp &copy &nbsp end.
 
 Numeric: A 😀 €
 
