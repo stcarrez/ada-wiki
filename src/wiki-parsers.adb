@@ -872,6 +872,15 @@ package body Wiki.Parsers is
    end Set_Syntax;
 
    --  ------------------------------
+   --  Set whether HTML entities must be terminated by ';' to be recognized.
+   --  ------------------------------
+   procedure Set_Entity_Semicolon_Required (Engine   : in out Parser;
+                                             Required : in Boolean) is
+   begin
+      Engine.Entity_Semicolon_Required := Required;
+   end Set_Entity_Semicolon_Required;
+
+   --  ------------------------------
    --  Add a filter in the wiki engine.
    --  ------------------------------
    procedure Add_Filter (Engine : in out Parser;
@@ -1083,6 +1092,7 @@ package body Wiki.Parsers is
       Engine.Link_Double_Bracket := False;
       Engine.Escape_Char := '~';
       Engine.Param_Char := Wiki.Strings.WChar'Last;
+      Wiki.Html_Parser.Set_Entity_Semicolon_Required (Engine.Html, Engine.Entity_Semicolon_Required);
       if not Main then
          Engine.Current_Node := Wiki.Nodes.N_PARAGRAPH;
       elsif Engine.Context.Syntax /= SYNTAX_MARKDOWN then
@@ -1121,6 +1131,8 @@ package body Wiki.Parsers is
             Engine.Escape_Char := '\';
             Engine.Parse_Block := Wiki.Parsers.Markdown.Parse_Line'Access;
             Engine.Parse_Inline := Wiki.Parsers.Markdown.Parse_Inline_Text'Access;
+            --  CommonMark requires the ';' terminator for entity references.
+            Wiki.Html_Parser.Set_Entity_Semicolon_Required (Engine.Html, True);
 
          when SYNTAX_HTML | SYNTAX_PHPBB =>
             Engine.Parse_Block := Wiki.Parsers.Html.Parse_Line'Access;

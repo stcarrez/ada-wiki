@@ -56,6 +56,14 @@ package Wiki.Parsers is
    procedure Set_Syntax (Engine : in out Parser;
                          Syntax : in Wiki_Syntax := SYNTAX_MARKDOWN);
 
+   --  Set whether HTML entities must be terminated by ';' to be recognized.
+   --  The Markdown syntax always requires the ';' terminator (CommonMark rule).
+   --  For the HTML syntax, the legacy named character references (such as &nbsp)
+   --  and the numeric character references are also recognized without the ';'
+   --  terminator unless this option is set.
+   procedure Set_Entity_Semicolon_Required (Engine   : in out Parser;
+                                             Required : in Boolean);
+
    --  Add a filter in the wiki engine.
    procedure Add_Filter (Engine : in out Parser;
                          Filter : in Wiki.Filters.Filter_Type_Access);
@@ -175,6 +183,7 @@ private
       Column              : Natural := 0;
       Indent              : Natural := 0;
       Line_Count          : Natural := 0;
+      Entity_Semicolon_Required : Boolean := False;
       Html                : Wiki.Html_Parser.Parser_Type;
    end record;
 

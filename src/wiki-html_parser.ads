@@ -52,9 +52,18 @@ private package Wiki.Html_Parser is
       Attributes  : Wiki.Attributes.Attribute_List;
       Counter     : Length_Type := 0;
       Separator   : Wiki.Strings.WChar;
+      --  When true, an entity must be terminated by ';' to be recognized
+      --  (CommonMark rule).  When false (HTML5), the legacy named character
+      --  references and the numeric character references are also recognized
+      --  without the ';' terminator.
+      Entity_Semicolon_Required : Boolean := False;
    end record;
 
    function Is_Empty (Parser : in Parser_Type) return Boolean;
+
+   --  Set whether HTML entities must be terminated by ';' to be recognized.
+   procedure Set_Entity_Semicolon_Required (Parser   : in out Parser_Type;
+                                             Required : in Boolean);
 
    --  Parse a HTML element `<XXX attributes>` or parse an end of HTML element </XXX>
    --  The first '<' is assumed to have been already verified.  When the HTML element

@@ -65,6 +65,15 @@ package body Wiki.Html_Parser is
    end Is_Empty;
 
    --  ------------------------------
+   --  Set whether HTML entities must be terminated by ';' to be recognized.
+   --  ------------------------------
+   procedure Set_Entity_Semicolon_Required (Parser   : in out Parser_Type;
+                                             Required : in Boolean) is
+   begin
+      Parser.Entity_Semicolon_Required := Required;
+   end Set_Entity_Semicolon_Required;
+
+   --  ------------------------------
    --  Parse an HTML element name.
    --  ------------------------------
    procedure Parse_Element_Name (Parser : in out Parser_Type;
@@ -803,8 +812,9 @@ package body Wiki.Html_Parser is
                return;
             end if;
          end;
-      elsif Pos > Text'Last
-        or else Text (Pos) not in '=' | 'a' .. 'z' | 'A' .. 'Z' | '0' .. '9'
+      elsif not Parser.Entity_Semicolon_Required
+        and then (Pos > Text'Last
+                  or else Text (Pos) not in '=' | 'a' .. 'z' | 'A' .. 'Z' | '0' .. '9')
       then
          --  Without the ';' terminator, only the legacy named character references
          --  are recognized, and only when not followed by '=' or an alphanumeric
@@ -851,7 +861,7 @@ package body Wiki.Html_Parser is
             else
                Valid := False;
             end if;
-            if Valid then
+            if Valid and then (Terminated or else not Parser.Entity_Semicolon_Required) then
                Entity := Numeric_Reference (Value);
                Last := Pos;
                Status := ENTITY_VALID;
